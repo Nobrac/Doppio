@@ -492,6 +492,12 @@ HRESULT CTacCredential::_GetSerializationImpl(
 
         switch (result)
         {
+        case tac::OtpResult::Malformed:
+            // Decided from the input alone, so this message gives nothing
+            // about the account away. Not counted, so nothing to log either.
+            message = L"Enter the 6-digit code from your authenticator app.";
+            break;
+
         case tac::OtpResult::Wrong:
         case tac::OtpResult::Replayed:
             tac::LogEvent(EVENTLOG_WARNING_TYPE,
@@ -526,7 +532,7 @@ HRESULT CTacCredential::_GetSerializationImpl(
 
         default:
             tac::LogEvent(EVENTLOG_ERROR_TYPE, tac::EVT_ERROR,
-                          L"Could not lock, read or write the 2FA state of " + who +
+                          L"Could not read the 2FA secret, or lock, read or write the 2FA state, of " + who +
                               L". The logon was refused. " + session + L".");
             break;
         }

@@ -308,32 +308,37 @@ namespace tac
         return status == ERROR_SUCCESS;
     }
 
-    bool LoadSecretKey(const std::wstring& sid, std::vector<BYTE>& key)
+    SecretLoad LoadSecretKey(const std::wstring& sid, std::vector<BYTE>& key)
     {
         key.clear();
         if (!IsSidString(sid))
-            return false;
+            return SecretLoad::Error;
 
         HKEY hKey = nullptr;
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSecrets, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS)
-            return false;
+        LSTATUS status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSecrets, 0, KEY_QUERY_VALUE, &hKey);
+        if (status == ERROR_FILE_NOT_FOUND)
+            return SecretLoad::Missing;     // nothing enrolled on this machine
+        if (status != ERROR_SUCCESS)
+            return SecretLoad::Error;
 
         DWORD type = 0;
         DWORD cb = 0;
         std::vector<BYTE> blob;
-        LSTATUS status = RegQueryValueExW(hKey, sid.c_str(), nullptr, &type, nullptr, &cb);
+        status = RegQueryValueExW(hKey, sid.c_str(), nullptr, &type, nullptr, &cb);
         if (status == ERROR_SUCCESS && type == REG_BINARY && cb > 0)
         {
             blob.resize(cb);
             status = RegQueryValueExW(hKey, sid.c_str(), nullptr, &type, blob.data(), &cb);
         }
         RegCloseKey(hKey);
+        if (status == ERROR_FILE_NOT_FOUND)
+            return SecretLoad::Missing;
         if (status != ERROR_SUCCESS || blob.empty())
-            return false;
+            return SecretLoad::Error;
 
         std::string base32;
         if (!Unprotect(blob, base32))
-            return false;
+            return SecretLoad::Error;
 
         bool ok = Base32Decode(base32, key);
         SecureZeroMemory(&base32[0], base32.size());
@@ -345,9 +350,9 @@ namespace tac
             if (!key.empty())
                 SecureZeroMemory(key.data(), key.size());
             key.clear();
-            return false;
+            return SecretLoad::Error;
         }
-        return true;
+        return SecretLoad::Ok;
     }
 
     bool RemoveEnrollment(const std::wstring& user, const std::wstring& sid)

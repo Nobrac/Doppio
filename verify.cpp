@@ -23,11 +23,48 @@ namespace tac
         return static_cast<uint32_t>((seconds + 59) / 60);   // round up
     }
 
+    // Copies the six digits of the code to `digits`, without the spaces
+    // authenticator apps put in the middle. False if anything else is in there.
+    static bool SixDigits(const std::wstring& typed, std::wstring& digits)
+    {
+        digits.clear();
+        for (wchar_t c : typed)
+        {
+            if (c == L' ' || c == L'\t' || c == L'\x00A0')
+                continue;
+            if (c < L'0' || c > L'9' || digits.size() == 6)
+                return false;
+            digits.push_back(c);
+        }
+        return digits.size() == 6;
+    }
+
+    static void Wipe(std::wstring& s)
+    {
+        if (!s.empty())
+            SecureZeroMemory(&s[0], s.size() * sizeof(wchar_t));
+    }
+
+    static OtpResult VerifyDigits(const std::wstring& sid, const std::wstring& code,
+                                  uint64_t now, OtpInfo& info);
+
     OtpResult VerifyOtp(const std::wstring& sid, const std::wstring& code,
                         uint64_t now, OtpInfo& info)
     {
         info = {};
 
+        // Not a guess, so no attempt is counted. An empty field or a slip of
+        // the finger five times in a row used to lock the account.
+        std::wstring digits;
+        OtpResult result = SixDigits(code, digits) ? VerifyDigits(sid, digits, now, info)
+                                                   : OtpResult::Malformed;
+        Wipe(digits);
+        return result;
+    }
+
+    static OtpResult VerifyDigits(const std::wstring& sid, const std::wstring& code,
+                                  uint64_t now, OtpInfo& info)
+    {
         // Load, check and save as one step. Two logon screens checking the same
         // account at the same moment would otherwise both accept one code.
         // No lock, no check: fail closed.
@@ -36,8 +73,12 @@ namespace tac
             return OtpResult::Error;
 
         std::vector<BYTE> key;
-        if (!LoadSecretKey(sid, key))
-            return OtpResult::NotEnrolled;
+        switch (LoadSecretKey(sid, key))
+        {
+        case SecretLoad::Ok:      break;
+        case SecretLoad::Missing: return OtpResult::NotEnrolled;
+        default:                  return OtpResult::Error;   // there, but unusable
+        }
 
         UserState state;
         if (!LoadState(sid, state))
@@ -46,6 +87,21 @@ namespace tac
             return OtpResult::Error;
         }
         info.failures = state.failures;
+
+        // A lock can never have more time left than its own length. If it does,
+        // the clock was ahead when it was set or has fallen back since. Cut it
+        // to the full length from now: the guessing stays just as slow, but a
+        // clock that was years ahead does not lock the account for years.
+        const uint64_t longest = static_cast<uint64_t>(LockMinutesFor(state.failures)) * 60;
+        if (state.lockedUntil > now + longest)
+        {
+            state.lockedUntil = now + longest;
+            if (!SaveState(sid, state))
+            {
+                SecureZeroMemory(key.data(), key.size());
+                return OtpResult::Error;
+            }
+        }
 
         // While the account is locked, the code is not checked at all.
         // Otherwise the lock would only hide the result, not stop the guessing.

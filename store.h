@@ -33,7 +33,12 @@ namespace tac
     // indexes for code that runs inside lsass: one keyed by RID (see
     // EnrollmentByRid) and one keyed by name (see EnrollmentByName).
     bool StoreSecret(const std::wstring& sid, const std::string& base32Secret);
-    bool LoadSecretKey(const std::wstring& sid, std::vector<BYTE>& key);
+
+    // Missing and Error are different answers: "never enrolled" sends people to
+    // enroll.exe, while a secret that is there but cannot be read or decrypted
+    // points at the registry ACL or at DPAPI. Both refuse the logon.
+    enum class SecretLoad { Ok, Missing, Error };
+    SecretLoad LoadSecretKey(const std::wstring& sid, std::vector<BYTE>& key);
 
     // Hot-path enrollment checks for code that runs INSIDE lsass. Each is a
     // single registry read: no DPAPI decrypt and no account-name or SID lookup,

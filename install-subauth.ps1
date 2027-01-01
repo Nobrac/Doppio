@@ -93,3 +93,14 @@ Write-Host 'Refusals are logged (source "TheAdminCafe 2FA", event 210); every ca
 Write-Host '[Doppio-SubAuth] OutputDebugString line for the kernel debugger, including the'
 Write-Host 'LogoffTime and KickoffTime MSV1_0 handed in.'
 Write-Host 'To remove: run uninstall-subauth.ps1 and reboot.'
+
+# Cleartext network logons (type 8) most likely reach MSV1_0 as an interactive
+# logon level, which the filter lets through. Not verified on live LSA yet, so
+# say it instead of guessing in silence. sshd: password logins; W3SVC: Basic auth.
+$type8 = @(Get-Service -Name 'sshd', 'W3SVC' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+if ($type8.Count -gt 0) {
+    Write-Host ''
+    Write-Warning ("Found: $($type8 -join ', '). SSH password logins and IIS Basic auth are cleartext network logons " +
+                   "(type 8), which probably pass this filter with the password alone. Set 'PasswordAuthentication no' " +
+                   "in sshd_config and leave Basic auth off.")
+}

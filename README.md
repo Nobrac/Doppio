@@ -50,7 +50,13 @@ Once this works for every account, hide all other sign-in options:
 The script refuses while an enabled local account is not enrolled, since that
 account could no longer sign in. Name accounts that never sign in
 interactively with `-AllowUnenrolled svc-backup`. (By hand:
-`reg import .\register-filter.reg`, without that check.)
+`reg import .\register-filter.reg`, without any of these checks.)
+
+It also refuses while an enabled account is a Microsoft account, and on a
+machine joined to a domain or to Entra ID. The 2FA tile only serves local
+accounts, so those users would have no way in at the console or over RDP.
+`-LocalAccountsOnly` overrides the domain and Entra check if you want exactly
+that.
 
 After that, logon and unlock show only the 2FA tiles: no password tile, PIN or
 Windows Hello, otherwise the code would be optional. Microsoft advises against
@@ -94,7 +100,7 @@ on a reinstall.
 
 Events go to the Application log, source "TheAdminCafe 2FA": 100 password and
 code accepted, 101 wrong code, 102 code already used, 103/104 lock, 105 not
-enrolled, 106 state error, 107 password refused, 108 final result from LSA.
+enrolled, 106 secret or state error, 107 password refused, 108 final result from LSA.
 From the LSA pieces: 200 authentication package loaded (written before the
 Eventlog service runs, so usually only visible in the debugger), 201/202
 package denied/declined a logon, 210 filter refused a logon.
@@ -154,9 +160,12 @@ Notes on the filter:
 - Microsoft documents `Auth0` for domain controllers. Whether MSV1_0 calls it
   for local accounts on your Windows version is the first thing to check in
   the VM. `install-subauth.ps1` refuses to run on a domain controller.
-- Cleartext network logons (type 8, e.g. WinRM or IIS with Basic auth) most
-  likely arrive as an interactive logon level and pass. Untested: check which
-  LogonLevel arrives and whether the network deny right catches type 8.
+- Cleartext network logons (type 8) most likely arrive as an interactive logon
+  level and pass with the password alone. Windows OpenSSH uses type 8 for
+  password logins, IIS and WinRM do for Basic auth. Untested: check which
+  LogonLevel arrives and whether the network deny right catches type 8. Until
+  then, set `PasswordAuthentication no` in `sshd_config` and leave Basic auth
+  off. `install-subauth.ps1` warns when it finds an SSH or web server.
 - MSV1_0 loads the DLL on first use, so a broken filter can show up at the
   first network logon after reboot.
 - `install-subauth.ps1` removes the `Auth1..4` registration of earlier
@@ -187,7 +196,9 @@ path, SEH around the decision, and an unreadable enrollment index counts as
 
 - The tile protects only interactive logon and unlock of local accounts.
 - Lock after 5 wrong codes (5, 10, 20, 40, then 60 minutes), counted only after
-  a correct password. Codes can't be reused, also across parallel logons. The
+  a correct password. Input that is not six digits is not counted, and spaces
+  are ignored. A wrong system clock cannot make a lock longer than that, but
+  codes only match while the clock is right. Codes can't be reused, also across parallel logons. The
   RDP client address in the events is what the client reports about itself.
 - Because the password is checked first, the tile reveals whether it was right
   before the code, as the built-in tile does. The account lockout policy limits
