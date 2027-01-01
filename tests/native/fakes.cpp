@@ -9,17 +9,19 @@ namespace tac
     std::map<std::wstring, std::vector<BYTE>> g_keys;
     std::map<std::wstring, UserState>         g_state;
     bool g_failSave = false;
+    bool g_failSecret = false;
     bool g_failLock = false;
     int  g_lockDepth = 0;
     int  g_maxLockDepth = 0;
     int  g_stateAccessOutsideLock = 0;
 
-    bool LoadSecretKey(const std::wstring& sid, std::vector<BYTE>& key)
+    SecretLoad LoadSecretKey(const std::wstring& sid, std::vector<BYTE>& key)
     {
+        if (g_failSecret) return SecretLoad::Error;
         auto it = g_keys.find(sid);
-        if (it == g_keys.end()) return false;
+        if (it == g_keys.end()) return SecretLoad::Missing;
         key = it->second;
-        return true;
+        return SecretLoad::Ok;
     }
 
     bool LoadState(const std::wstring& sid, UserState& s)

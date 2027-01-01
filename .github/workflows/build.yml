@@ -15,7 +15,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: ilammy/msvc-dev-cmd@v1
+      # Third-party, so pinned to a commit: a tag can be moved.
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
 
@@ -69,6 +70,12 @@ jobs:
           }
           Write-Host '::notice::Invoke-RegImport in Windows PowerShell 5.1: a good import passes, a failed one throws.'
           exit 0
+
+      # Who would be locked out by -EnableFilter. Runs the script's own helper
+      # on made-up accounts; the real accounts of the runner are not touched.
+      - name: -EnableFilter account check in Windows PowerShell 5.1
+        shell: powershell
+        run: .\tests\enable-filter-check.ps1
 
       - name: Check that every binary has Control Flow Guard
         shell: pwsh

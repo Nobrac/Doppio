@@ -11,11 +11,12 @@ namespace tac
     enum class OtpResult
     {
         Ok,           // code correct, time step recorded
+        Malformed,    // not six digits, so not a guess (not counted)
         Wrong,        // wrong code (counted)
         Replayed,     // correct code, but its time step was already used (counted)
         LockedOut,    // too many wrong codes, the code was not even checked
         NotEnrolled,  // no secret for this SID
-        Error,        // state could not be read or written, fail closed
+        Error,        // secret or state could not be read or written, fail closed
     };
 
     struct OtpInfo
@@ -33,6 +34,15 @@ namespace tac
     // protection and rate limiting). `now` is the unix time. Holds the
     // StateLock for the whole load-check-save; if it cannot be taken, the
     // result is Error.
+    //
+    // Spaces in the code are ignored: authenticator apps show "123 456". Input
+    // that is not six digits after that cannot match any code, so it is
+    // Malformed and costs no attempt. That is decided before anything about the
+    // account is read, so it says nothing about the account either.
+    //
+    // A lock never lasts longer than LockMinutesFor(failures) from `now`. It is
+    // stored as a wall-clock time, and a clock that was ahead when the lock was
+    // set, or fell back afterwards, would otherwise stretch it to years.
     //
     // Call this only AFTER the password was verified: every wrong code counts
     // toward the lock, so checking codes for a password nobody has proven would

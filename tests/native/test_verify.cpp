@@ -81,7 +81,38 @@ int main()
     CHECK(VerifyOtp(sid, Code(seed, T + 30), T + 30, info) == OtpResult::Replayed);
     CHECK(VerifyOtp(L"S-1-5-21-9-9-9-1002", L"123456", T, info) == OtpResult::NotEnrolled);
 
+    std::printf("-- VerifyOtp: what is not a guess is not counted\n");
+    g_state[sid] = {};
+    for (const wchar_t* typed : { L"", L" ", L"12345", L"1234567", L"12a456", L"123 45", L"-12345" })
+        CHECK(VerifyOtp(sid, typed, T, info) == OtpResult::Malformed && g_state[sid].failures == 0);
+    CHECK(VerifyOtp(L"S-1-5-21-9-9-9-1002", L"", T, info) == OtpResult::Malformed);  // same for anyone
+    const std::wstring plain = Code(seed, T);
+    CHECK(VerifyOtp(sid, L" " + plain.substr(0, 3) + L" " + plain.substr(3) + L"\x00A0", T, info) == OtpResult::Ok);
+
+    std::printf("-- VerifyOtp: a wrong clock does not stretch a lock\n");
+    const uint64_t year = 365ull * 24 * 3600;
+    g_state[sid] = {};
+    for (int i = 0; i < 5; ++i)                                    // clock four years ahead
+        CHECK(VerifyOtp(sid, L"000000", T + 4 * year, info) == OtpResult::Wrong);
+    CHECK(VerifyOtp(sid, Code(seed, T), T, info) == OtpResult::LockedOut && info.minutesLeft == 5);
+    CHECK(g_state[sid].lockedUntil == T + 300 && g_state[sid].failures == 5);   // cut for good
+    CHECK(VerifyOtp(sid, Code(seed, T + 299), T + 299, info) == OtpResult::LockedOut);
+    CHECK(VerifyOtp(sid, Code(seed, T + 300), T + 300, info) == OtpResult::Ok);
+    g_state[sid] = {};
+    g_state[sid].failures = 9;
+    g_state[sid].lockedUntil = T + 3600;                           // a real 60-minute lock
+    CHECK(VerifyOtp(sid, Code(seed, T), T, info) == OtpResult::LockedOut && info.minutesLeft == 60);
+    CHECK(VerifyOtp(sid, Code(seed, T), T - year, info) == OtpResult::LockedOut && info.minutesLeft == 60);
+    g_state[sid].lockedUntil = T + 10 * year;
+    g_failSave = true;
+    CHECK(VerifyOtp(sid, Code(seed, T), T, info) == OtpResult::Error);          // cannot cut it: refuse
+    g_failSave = false;
+
     std::printf("-- VerifyOtp: fail closed\n");
+    g_state[sid] = {};
+    g_failSecret = true;
+    CHECK(VerifyOtp(sid, Code(seed, T), T, info) == OtpResult::Error);          // there, but unreadable
+    g_failSecret = false;
     g_state[sid] = {};
     g_failSave = true;
     CHECK(VerifyOtp(sid, Code(seed, T + 90), T + 90, info) == OtpResult::Error);  // step not saved

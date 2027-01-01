@@ -18,6 +18,10 @@
     in at all afterwards: its 2FA tile has no secret to check, and the tiles it
     used before are gone.
 
+    Refuses as well on a machine joined to a domain or to Entra ID, and while an
+    enabled account is a Microsoft account: the 2FA tile is only offered to
+    local accounts, so those users would have no way in at the console.
+
 .PARAMETER EnableFilter
     Register the filter (register-filter.reg) after checking that every enabled
     local account is enrolled.
@@ -26,6 +30,12 @@
     Local account names that may stay unenrolled with the filter on, because
     they never sign in at the console or over RDP (service accounts, for
     example). Each one is named explicitly; there is no switch to skip the check.
+    Name a Microsoft account here by its local name, as Get-LocalUser shows it.
+
+.PARAMETER LocalAccountsOnly
+    Register the filter on a machine joined to a domain or to Entra ID anyway.
+    Domain and Entra users can then no longer sign in or unlock at the console
+    or over RDP; only enrolled local accounts can.
 
 .EXAMPLE
     .\install-doppio.ps1
@@ -36,7 +46,8 @@
 #>
 param(
     [switch]$EnableFilter,
-    [string[]]$AllowUnenrolled = @()
+    [string[]]$AllowUnenrolled = @(),
+    [switch]$LocalAccountsOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,6 +69,28 @@ function Invoke-RegImport {
     }
     if ($code -ne 0) {
         throw "reg import $(Split-Path $Path -Leaf) failed (exit $code): $($out -join ' ')"
+    }
+}
+
+# What the machine is joined to, as text for the message, or nothing. The Entra
+# join is read from the registry and not from `dsregcmd /status`, whose output
+# is meant for people.
+function Get-DirectoryJoin {
+    $cs = Get-CimInstance Win32_ComputerSystem
+    if ($cs.PartOfDomain) { "the domain '$($cs.Domain)'" }
+    $joinInfo = 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo'
+    if ((Test-Path $joinInfo) -and @(Get-ChildItem $joinInfo).Count -gt 0) { 'Entra ID' }
+}
+
+# The enabled accounts that could not sign in once the filter is on, each with
+# the reason. A Microsoft account counts even when it is enrolled: Windows lists
+# it as MicrosoftAccount\..., and the provider makes no tile for that.
+function Get-LockedOutAccount {
+    param([object[]]$Users, [string[]]$Enrolled, [string[]]$Allowed)
+    foreach ($u in $Users) {
+        if (-not $u.Enabled -or $Allowed -contains $u.Name) { continue }
+        if ("$($u.PrincipalSource)" -eq 'MicrosoftAccount') { "$($u.Name) (Microsoft account)" }
+        elseif ($Enrolled -notcontains $u.SID.Value)        { "$($u.Name) (not enrolled)" }
     }
 }
 
@@ -110,17 +143,24 @@ if ($EnableFilter) {
         throw "No account is enrolled. Enroll every account that signs in at the console or over RDP first: & '$dest\enroll.exe' <username>"
     }
 
-    $allowed = @($AllowUnenrolled | ForEach-Object { $_.ToLowerInvariant() })
-    $locked  = @(Get-LocalUser | Where-Object {
-        $_.Enabled -and
-        ($enrolled -notcontains $_.SID.Value) -and
-        ($allowed -notcontains $_.Name.ToLowerInvariant())
-    })
+    # The tile is for local accounts only, and the filter hides everything else.
+    $joined = @(Get-DirectoryJoin)
+    if ($joined.Count -gt 0) {
+        $where = $joined -join ' and '
+        if (-not $LocalAccountsOnly) {
+            throw ("This machine is joined to $where. The 2FA tile only serves local accounts, so no domain or Entra " +
+                   "user could sign in or unlock at the console or over RDP once the filter is on. If that is what " +
+                   "you want, run this again with -LocalAccountsOnly.")
+        }
+        Write-Warning "Joined to ${where}: only enrolled local accounts will be able to sign in at the console or over RDP."
+    }
+
+    $locked = @(Get-LockedOutAccount -Users (Get-LocalUser) -Enrolled $enrolled -Allowed $AllowUnenrolled)
     if ($locked.Count -gt 0) {
-        $names = ($locked | ForEach-Object { $_.Name }) -join ', '
-        throw ("These enabled local accounts are not enrolled and could not sign in at the console or over RDP " +
-               "once the filter is on: $names. Enroll them, disable them, or - only for accounts that never sign " +
-               "in interactively - name them with -AllowUnenrolled.")
+        $names = $locked -join ', '
+        throw ("These enabled accounts could not sign in at the console or over RDP once the filter is on: $names. " +
+               "Enroll the local ones, switch Microsoft accounts to a local account, disable what you do not need, " +
+               "or - only for accounts that never sign in interactively - name them with -AllowUnenrolled.")
     }
 
     # Same look-before-you-leap as for the provider: never take a filter key

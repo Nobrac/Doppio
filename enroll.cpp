@@ -304,10 +304,16 @@ int wmain(int argc, wchar_t** argv)
         return Remove(user, sid);
 
     std::vector<BYTE> existing;
-    if (tac::LoadSecretKey(sid, existing))
+    const tac::SecretLoad have = tac::LoadSecretKey(sid, existing);
+    if (have != tac::SecretLoad::Missing)
     {
-        SecureZeroMemory(existing.data(), existing.size());
-        wprintf(L"'%s' is already enrolled. Replace the secret? [y/N] ", user.c_str());
+        if (!existing.empty())
+            SecureZeroMemory(existing.data(), existing.size());
+        if (have == tac::SecretLoad::Ok)
+            wprintf(L"'%s' is already enrolled. Replace the secret? [y/N] ", user.c_str());
+        else
+            wprintf(L"'%s' has a stored secret that cannot be read or decrypted. Replace it? [y/N] ",
+                    user.c_str());
         int answer = _getwch();
         wprintf(L"\n");
         if (answer != L'y' && answer != L'Y')
